@@ -1,0 +1,1216 @@
+<!doctype html>
+<html>
+<head>
+  <script>
+    try {
+      window.localStorage.getItem('degen_probe')
+    } catch (e) {
+      const store = new Map()
+      const shim = {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(k, String(v)) },
+        removeItem: (k) => { store.delete(k) },
+        clear: () => { store.clear() },
+        key: (i) => Array.from(store.keys())[i] ?? null,
+        get length() { return store.size },
+      }
+      Object.defineProperty(window, 'localStorage', { value: shim, configurable: true })
+    }
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: auto;
+      min-height: 0;
+      font-family: var(--font-family, Inter, -apple-system, sans-serif);
+      color: var(--figma-color-text);
+    }
+    body { display: block; }
+    #plugin-root { height: auto; }
+    body > #plugin-root > fig-footer {
+      background-color: var(--figma-color-bg);
+      box-shadow: inset 0 1px 0 0 var(--figma-color-border);
+      border-radius: 0 0 var(--radius-large) var(--radius-large);
+    }
+    .preview-card {
+      margin: 8px 12px 4px;
+      border-radius: 6px;
+      border: 1px solid var(--figma-color-border);
+      overflow: hidden;
+      background-color: #0b0e14;
+      background-image:
+        linear-gradient(45deg, #161b24 25%, transparent 25%),
+        linear-gradient(-45deg, #161b24 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #161b24 75%),
+        linear-gradient(-45deg, transparent 75%, #161b24 75%);
+      background-size: 12px 12px;
+      background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 158px;
+    }
+    #previewCanvas {
+      max-width: 100%;
+      max-height: 100%;
+      display: block;
+      image-rendering: pixelated;
+    }
+    .preview-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 12px 6px;
+      font-size: 11px;
+      color: var(--figma-color-text-secondary);
+      gap: 6px;
+    }
+    .source-badge {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 165px;
+    }
+    .mini-actions {
+      display: flex;
+      gap: 4px;
+    }
+    .mini-btn {
+      background: var(--figma-color-bg-secondary);
+      color: var(--figma-color-text);
+      border: 1px solid var(--figma-color-border);
+      border-radius: 4px;
+      font-size: 10.5px;
+      padding: 2px 6px;
+      cursor: pointer;
+    }
+    .mini-btn:hover {
+      background: var(--figma-color-bg-hover);
+    }
+    #status {
+      font-size: 11px;
+      color: var(--figma-color-text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+    }
+  </style>
+</head>
+<body>
+  <div id="plugin-root">
+    <div class="preview-card">
+      <canvas id="previewCanvas" width="320" height="220"></canvas>
+    </div>
+    <div class="preview-bar">
+      <span class="source-badge" id="sourceLabel">Sample: Classical statue</span>
+      <div class="mini-actions">
+        <button class="mini-btn" id="refreshBtn" type="button" title="Reload selected Figma layer">Sync</button>
+        <button class="mini-btn" id="randomBtn" type="button" title="Randomize engine parameters">Surprise</button>
+      </div>
+    </div>
+
+    <fig-content>
+      <fig-field>
+        <label>Generative engine</label>
+        <fig-dropdown id="engine" value="ascii">
+          <option value="ascii">ASCII art (Typography)</option>
+          <option value="bitmap">Bitmap / Dither (Atkinson &amp; Bayer)</option>
+          <option value="halftone">Halftone &amp; CMYK screen</option>
+          <option value="lumamesh">Luma mesh 3D (Depth grid)</option>
+          <option value="plexus">Plexus constellation</option>
+          <option value="waves">Oscilloscope wave lines</option>
+          <option value="decimate">Decimate (Quadtree shapes)</option>
+          <option value="vhs">VHS analog tape (NTSC)</option>
+          <option value="glitch">Glitch CRT &amp; RGB split</option>
+          <option value="pixelsort">Pixel sort (Asendorf drip)</option>
+        </fig-dropdown>
+      </fig-field>
+
+      <fig-field>
+        <label>Engine variant</label>
+        <fig-dropdown id="variant" value="standard">
+          <option value="standard">Primary preset</option>
+          <option value="alt1">Variant B (Detailed / CMYK / Bayer)</option>
+          <option value="alt2">Variant C (Matrix / GameBoy / Sine)</option>
+        </fig-dropdown>
+      </fig-field>
+
+      <fig-field>
+        <label>Cell size</label>
+        <fig-slider id="cellSize" value="8" min="3" max="26" step="1" text></fig-slider>
+      </fig-field>
+
+      <fig-field>
+        <label>Effect intensity</label>
+        <fig-slider id="intensity" value="65" min="10" max="100" step="5" text></fig-slider>
+      </fig-field>
+
+      <fig-field>
+        <label>Contrast boost</label>
+        <fig-slider id="contrast" value="18" min="-70" max="80" step="5" text></fig-slider>
+      </fig-field>
+
+      <fig-group name="Palette &amp; alpha cutout">
+        <fig-field>
+          <label>Studio palette</label>
+          <fig-dropdown id="palette" value="terminal">
+            <option value="terminal">Terminal dark (#E8F5E9 / #0D1117)</option>
+            <option value="matrix">Matrix CRT (#00FF66 / #050A06)</option>
+            <option value="paper">Vintage print (#1A1917 / #F4EFE6)</option>
+            <option value="amber">Amber monitor (#FFB000 / #120C02)</option>
+            <option value="risograph">Risograph cyber (#FF2A6D / #071126)</option>
+            <option value="gameboy">GameBoy DMG (#0F380F / #9BBC0F)</option>
+            <option value="blueprint">Blueprint (#FFFFFF / #0047AB)</option>
+            <option value="original">Original photo colors</option>
+            <option value="custom">Custom colors below</option>
+          </fig-dropdown>
+        </fig-field>
+
+        <fig-field direction="horizontal" columns="half">
+          <label>Ink</label>
+          <fig-input-color id="fgColor" value="#E8F5E9FF" picker="figma-native"></fig-input-color>
+        </fig-field>
+
+        <fig-field direction="horizontal" columns="half">
+          <label>Paper</label>
+          <fig-input-color id="bgColor" value="#0D1117FF" picker="figma-native"></fig-input-color>
+        </fig-field>
+
+        <fig-field direction="horizontal">
+          <label>Transparent background</label>
+          <fig-switch id="transparentBg"></fig-switch>
+        </fig-field>
+      </fig-group>
+
+      <fig-group name="Social focus &amp; output">
+        <fig-field>
+          <label>Subject focus mask</label>
+          <fig-dropdown id="focusMask" value="none">
+            <option value="none">None (100% generative effect)</option>
+            <option value="center-clean">Protect center (Clean subject)</option>
+            <option value="edges-clean">Focus center (Clean edges)</option>
+            <option value="vertical-fade">Vertical fade (Clean top)</option>
+          </fig-dropdown>
+        </fig-field>
+
+        <fig-field>
+          <label>Output format</label>
+          <fig-options id="outputMode" options="PNG 2x, Vector" value="PNG 2x"></fig-options>
+        </fig-field>
+
+        <fig-field>
+          <label>Canvas placement</label>
+          <fig-options id="placement" options="Beside, Overlay" value="Beside"></fig-options>
+        </fig-field>
+      </fig-group>
+    </fig-content>
+
+    <fig-footer sticky>
+      <label id="status">Ready</label>
+      <fig-button id="applyBtn" type="submit">Apply to canvas</fig-button>
+    </fig-footer>
+  </div>
+
+  <script>
+    function post(msg) {
+      parent.postMessage({ pluginMessage: msg }, '*')
+    }
+
+    let lastHeight = 0
+    let resizeRaf = 0
+    function reportHeight() {
+      const root = document.getElementById('plugin-root')
+      if (!root) return
+      const h = Math.ceil(root.getBoundingClientRect().height)
+      if (h && h !== lastHeight) {
+        lastHeight = h
+        post({ type: 'resize', height: h })
+      }
+    }
+    const rootEl = document.getElementById('plugin-root')
+    if (rootEl && typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        if (resizeRaf) cancelAnimationFrame(resizeRaf)
+        resizeRaf = requestAnimationFrame(reportHeight)
+      }).observe(rootEl)
+    }
+
+    const PALETTES = {
+      terminal: { fg: '#e8f5e9', bg: '#0d1117' },
+      matrix: { fg: '#00ff66', bg: '#050a06' },
+      paper: { fg: '#1a1917', bg: '#f4efe6' },
+      amber: { fg: '#ffb000', bg: '#120c02' },
+      risograph: { fg: '#ff2a6d', bg: '#071126' },
+      gameboy: { fg: '#0f380f', bg: '#9bbc0f' },
+      blueprint: { fg: '#ffffff', bg: '#0047ab' },
+    }
+
+    const BAYER4 = [
+      [0, 8, 2, 10],
+      [12, 4, 14, 6],
+      [3, 11, 1, 9],
+      [15, 7, 13, 5],
+    ]
+
+    const GAMEBOY_RGB = [
+      { r: 15, g: 56, b: 15 },
+      { r: 48, g: 98, b: 48 },
+      { r: 139, g: 172, b: 15 },
+      { r: 155, g: 188, b: 15 },
+    ]
+
+    let sourceCanvas = createSampleCanvas(480, 360)
+    let currentSourceId = null
+    let currentSourceW = 480
+    let currentSourceH = 360
+    let lastRenderArtifact = null
+
+    const previewCanvas = document.getElementById('previewCanvas')
+    const statusEl = document.getElementById('status')
+    const sourceLabelEl = document.getElementById('sourceLabel')
+
+    function createSampleCanvas(w, h) {
+      const c = document.createElement('canvas')
+      c.width = w
+      c.height = h
+      const ctx = c.getContext('2d')
+      const bg = ctx.createRadialGradient(w * 0.45, h * 0.4, 15, w * 0.5, h * 0.5, w * 0.65)
+      bg.addColorStop(0, '#3e4a5c')
+      bg.addColorStop(0.6, '#171c25')
+      bg.addColorStop(1, '#07090d')
+      ctx.fillStyle = bg
+      ctx.fillRect(0, 0, w, h)
+
+      ctx.strokeStyle = 'rgba(255,220,160,0.32)'
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      ctx.arc(w * 0.5, h * 0.44, h * 0.34, 0, Math.PI * 2)
+      ctx.stroke()
+
+      const bust = ctx.createRadialGradient(w * 0.4, h * 0.72, 8, w * 0.5, h * 0.88, w * 0.34)
+      bust.addColorStop(0, '#f4f0e6')
+      bust.addColorStop(0.5, '#8e877c')
+      bust.addColorStop(1, '#181715')
+      ctx.fillStyle = bust
+      ctx.beginPath()
+      ctx.ellipse(w * 0.5, h * 0.92, w * 0.32, h * 0.18, 0, Math.PI, 0, false)
+      ctx.fill()
+
+      const head = ctx.createRadialGradient(w * 0.41, h * 0.35, 10, w * 0.51, h * 0.44, h * 0.28)
+      head.addColorStop(0, '#ffffff')
+      head.addColorStop(0.38, '#dad4c8')
+      head.addColorStop(0.72, '#69635a')
+      head.addColorStop(1, '#161513')
+      ctx.fillStyle = head
+      ctx.beginPath()
+      ctx.ellipse(w * 0.5, h * 0.44, w * 0.17, h * 0.25, 0, 0, Math.PI * 2)
+      ctx.fill()
+
+      ctx.fillStyle = '#151821'
+      ctx.fillRect(w * 0.38, h * 0.38, w * 0.24, h * 0.06)
+      ctx.fillStyle = '#00f5d4'
+      ctx.fillRect(w * 0.40, h * 0.40, w * 0.20, h * 0.02)
+      return c
+    }
+
+    function hexToRgb(hex) {
+      const clean = String(hex || '#000000').replace('#', '').slice(0, 6)
+      const n = Number.parseInt(clean, 16)
+      if (!Number.isFinite(n)) return { r: 0, g: 0, b: 0 }
+      return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }
+    }
+
+    function readHexInput(id, fallback) {
+      const raw = String(document.getElementById(id)?.value || fallback)
+      const clean = raw.replace('#', '').slice(0, 6)
+      return '#' + (clean.length === 6 ? clean : fallback.replace('#', ''))
+    }
+
+    function readSwitch(id) {
+      const el = document.getElementById(id)
+      if (!el) return false
+      if (typeof el.checked === 'boolean') return el.checked
+      return el.value === true || el.value === 'true'
+    }
+
+    function getParams() {
+      const engine = String(document.getElementById('engine')?.value || 'ascii')
+      const variant = String(document.getElementById('variant')?.value || 'standard')
+      const cellSize = Math.max(3, Math.min(28, Number(document.getElementById('cellSize')?.value) || 8))
+      const intensity = Math.max(10, Math.min(100, Number(document.getElementById('intensity')?.value) || 65))
+      const contrast = Math.max(-80, Math.min(80, Number(document.getElementById('contrast')?.value) || 18))
+      const palette = String(document.getElementById('palette')?.value || 'terminal')
+      const fgColor = readHexInput('fgColor', '#e8f5e9')
+      const bgColor = readHexInput('bgColor', '#0d1117')
+      const transparentBg = readSwitch('transparentBg')
+      const focusMask = String(document.getElementById('focusMask')?.value || 'none')
+      const outputMode = String(document.getElementById('outputMode')?.value || 'PNG 2x')
+      const placement = String(document.getElementById('placement')?.value || 'Beside')
+      return {
+        engine,
+        variant,
+        cellSize,
+        intensity,
+        contrast,
+        palette,
+        fgColor,
+        bgColor,
+        useOriginalColors: palette === 'original',
+        transparentBg,
+        focusMask,
+        outputMode,
+        placement: placement === 'Overlay' ? 'Overlay' : 'Beside',
+      }
+    }
+
+    function sampleProcessed(srcCanvas, w, h, contrast) {
+      const c = document.createElement('canvas')
+      c.width = w
+      c.height = h
+      const ctx = c.getContext('2d', { willReadFrequently: true })
+      ctx.drawImage(srcCanvas, 0, 0, w, h)
+      const img = ctx.getImageData(0, 0, w, h)
+      const d = img.data
+      const factor = (259 * (contrast + 255)) / (255 * (259 - contrast))
+      const luma = new Float32Array(w * h)
+      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+        d[i] = Math.max(0, Math.min(255, factor * (d[i] - 128) + 128))
+        d[i + 1] = Math.max(0, Math.min(255, factor * (d[i + 1] - 128) + 128))
+        d[i + 2] = Math.max(0, Math.min(255, factor * (d[i + 2] - 128) + 128))
+        luma[p] = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) * (d[i + 3] / 255)
+      }
+      return { rgba: d, luma, width: w, height: h }
+    }
+
+    function renderEngine(targetCanvas, params, buildVector) {
+      const srcW = sourceCanvas.width
+      const srcH = sourceCanvas.height
+      const fg = hexToRgb(params.fgColor)
+      const bg = hexToRgb(params.bgColor)
+      const fgLum = 0.2126 * fg.r + 0.7152 * fg.g + 0.0722 * fg.b
+      const bgLum = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b
+      const isLightPaper = bgLum > fgLum && !params.useOriginalColors
+
+      let svg = null
+      let asciiPayload = null
+
+      if (params.engine === 'ascii') {
+        const cellW = Math.max(4, params.cellSize)
+        const cellH = Math.round(cellW * 1.65)
+        const cols = Math.max(10, Math.min(130, Math.floor(srcW / cellW)))
+        const rows = Math.max(8, Math.min(110, Math.floor(srcH / cellH)))
+        const proc = sampleProcessed(sourceCanvas, cols, rows, params.contrast)
+
+        const outW = cols * cellW
+        const outH = rows * cellH
+        targetCanvas.width = outW
+        targetCanvas.height = outH
+        const ctx = targetCanvas.getContext('2d')
+        ctx.clearRect(0, 0, outW, outH)
+        if (!params.transparentBg) {
+          ctx.fillStyle = params.bgColor
+          ctx.fillRect(0, 0, outW, outH)
+        }
+
+        const chars =
+          params.variant === 'alt1'
+            ? '█▓▒░ '
+            : params.variant === 'alt2'
+            ? '01#*+:. '
+            : '@%#*+=-:. '
+        const fontSize = Math.max(6, Math.round(cellH * 1.04))
+        ctx.font = `700 ${fontSize}px monospace`
+        ctx.textBaseline = 'top'
+        ctx.textAlign = 'center'
+
+        const lines = []
+        const colorGrid = params.useOriginalColors ? [] : null
+        for (let y = 0; y < rows; y++) {
+          let line = ''
+          const rowCols = []
+          for (let x = 0; x < cols; x++) {
+            const idx = y * cols + x
+            const lum = proc.luma[idx] / 255
+            const ink = isLightPaper ? 1 - lum : lum
+            const ci = Math.min(chars.length - 1, Math.max(0, Math.floor((1 - ink) * (chars.length - 1))))
+            const ch = chars[ci]
+            line += ch
+            let hexCol = params.fgColor
+            if (params.useOriginalColors) {
+              const r = proc.rgba[idx * 4]
+              const g = proc.rgba[idx * 4 + 1]
+              const b = proc.rgba[idx * 4 + 2]
+              hexCol = '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')
+              rowCols.push(hexCol)
+            }
+            if (ch !== ' ') {
+              ctx.fillStyle = hexCol
+              ctx.fillText(ch, x * cellW + cellW * 0.5, y * cellH)
+            }
+          }
+          lines.push(line)
+          if (colorGrid) colorGrid.push(rowCols)
+        }
+        asciiPayload = {
+          lines,
+          cols,
+          rows,
+          cellW,
+          cellH,
+          fontSize,
+          fgHex: params.fgColor,
+          bgHex: params.bgColor,
+          transparentBg: params.transparentBg,
+          colorGrid,
+        }
+      } else if (params.engine === 'bitmap') {
+        const pxScale = Math.max(1, Math.round(params.cellSize * 0.45))
+        const cols = Math.max(16, Math.min(buildVector ? 150 : 320, Math.floor(srcW / pxScale)))
+        const rows = Math.max(16, Math.min(buildVector ? 150 : 320, Math.floor(srcH / pxScale)))
+        const proc = sampleProcessed(sourceCanvas, cols, rows, params.contrast)
+        const luma = new Float32Array(proc.luma)
+        const thresh = 255 - Math.round((params.intensity / 100) * 180 + 35)
+        const outW = cols * pxScale
+        const outH = rows * pxScale
+        targetCanvas.width = outW
+        targetCanvas.height = outH
+        const ctx = targetCanvas.getContext('2d')
+        ctx.clearRect(0, 0, outW, outH)
+        if (!params.transparentBg) {
+          ctx.fillStyle = params.bgColor
+          ctx.fillRect(0, 0, outW, outH)
+        }
+
+        const svgRects = []
+        if (params.variant === 'alt2') {
+          for (let y = 0; y < rows; y++) {
+            for (let x = 0; x < cols; x++) {
+              const idx = y * cols + x
+              const bVal = (BAYER4[y % 4][x % 4] / 16 - 0.5) * 64
+              const v = Math.max(0, Math.min(255, luma[idx] + bVal))
+              const gi = Math.min(3, Math.floor((v / 256) * 4))
+              if (params.transparentBg && gi === 0) continue
+              const col = GAMEBOY_RGB[gi]
+              const fill = `rgb(${col.r},${col.g},${col.b})`
+              ctx.fillStyle = fill
+              ctx.fillRect(x * pxScale, y * pxScale, pxScale, pxScale)
+              if (buildVector) {
+                svgRects.push(`<rect x="${x * pxScale}" y="${y * pxScale}" width="${pxScale}" height="${pxScale}" fill="${fill}"/>`)
+              }
+            }
+          }
+        } else {
+          const bits = new Uint8Array(cols * rows)
+          if (params.variant === 'alt1') {
+            for (let y = 0; y < rows; y++) {
+              for (let x = 0; x < cols; x++) {
+                const m = (BAYER4[y % 4][x % 4] + 0.5) / 16 - 0.5
+                bits[y * cols + x] = luma[y * cols + x] + m * 165 >= thresh ? 1 : 0
+              }
+            }
+          } else {
+            const addE = (x, y, e) => {
+              if (x >= 0 && x < cols && y >= 0 && y < rows) luma[y * cols + x] += e
+            }
+            for (let y = 0; y < rows; y++) {
+              for (let x = 0; x < cols; x++) {
+                const idx = y * cols + x
+                const oldV = luma[idx]
+                const newV = oldV >= thresh ? 255 : 0
+                bits[idx] = newV === 255 ? 1 : 0
+                const err = (oldV - newV) / 8
+                addE(x + 1, y, err); addE(x + 2, y, err)
+                addE(x - 1, y + 1, err); addE(x, y + 1, err); addE(x + 1, y + 1, err)
+                addE(x, y + 2, err)
+              }
+            }
+          }
+
+          ctx.fillStyle = params.fgColor
+          for (let y = 0; y < rows; y++) {
+            let runStart = -1
+            let runLen = 0
+            for (let x = 0; x <= cols; x++) {
+              const isInk = x < cols ? (isLightPaper ? bits[y * cols + x] === 0 : bits[y * cols + x] === 1) : false
+              if (isInk) {
+                if (runStart === -1) runStart = x
+                runLen++
+              } else if (runStart !== -1) {
+                ctx.fillRect(runStart * pxScale, y * pxScale, runLen * pxScale, pxScale)
+                if (buildVector) {
+                  svgRects.push(`<rect x="${runStart * pxScale}" y="${y * pxScale}" width="${runLen * pxScale}" height="${pxScale}" fill="${params.fgColor}"/>`)
+                }
+                runStart = -1
+                runLen = 0
+              }
+            }
+          }
+        }
+        if (buildVector) {
+          const bgTag = params.transparentBg ? '' : `<rect width="${outW}" height="${outH}" fill="${params.bgColor}"/>`
+          svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${outW} ${outH}" width="${outW}" height="${outH}">${bgTag}${svgRects.join('')}</svg>`
+        }
+      } else if (params.engine === 'halftone') {
+        const w = srcW
+        const h = srcH
+        const proc = sampleProcessed(sourceCanvas, w, h, params.contrast)
+        targetCanvas.width = w
+        targetCanvas.height = h
+        const ctx = targetCanvas.getContext('2d')
+        ctx.clearRect(0, 0, w, h)
+        const step = Math.max(buildVector ? 7 : 5, params.cellSize)
+        const gain = 0.6 + (params.intensity / 100) * 0.9
+        const items = []
+
+        if (params.variant === 'alt1') {
+          const paper = params.transparentBg ? null : '#f6f2e9'
+          if (paper) {
+            ctx.fillStyle = paper
+            ctx.fillRect(0, 0, w, h)
+          }
+          const channels = [
+            { k: 'C', col: '#00a6e2', ang: 15 },
+            { k: 'M', col: '#e6007e', ang: 75 },
+            { k: 'Y', col: '#ffed00', ang: 0 },
+            { k: 'K', col: '#1a1918', ang: 45 },
+          ]
+          for (const ch of channels) {
+            ctx.fillStyle = ch.col
+            const rad = (ch.ang * Math.PI) / 180
+            const cos = Math.cos(rad), sin = Math.sin(rad)
+            const diag = Math.hypot(w, h) * 0.5 + step
+            for (let v = -diag; v <= diag; v += step) {
+              for (let u = -diag; u <= diag; u += step) {
+                const px = w * 0.5 + u * cos - v * sin
+                const py = h * 0.5 + u * sin + v * cos
+                if (px < 0 || px >= w || py < 0 || py >= h) continue
+                const idx = (Math.floor(py) * w + Math.floor(px)) * 4
+                const r = proc.rgba[idx] / 255, g = proc.rgba[idx + 1] / 255, b = proc.rgba[idx + 2] / 255
+                const kk = 1 - Math.max(r, g, b)
+                let val = 0
+                if (ch.k === 'K') val = kk * 0.88
+                else if (kk < 0.98) {
+                  if (ch.k === 'C') val = (1 - r - kk) / (1 - kk)
+                  else if (ch.k === 'M') val = (1 - g - kk) / (1 - kk)
+                  else val = (1 - b - kk) / (1 - kk)
+                }
+                const radius = Math.sqrt(Math.max(0, val)) * step * 0.48 * gain
+                if (radius < 0.5) continue
+                ctx.beginPath(); ctx.arc(px, py, radius, 0, Math.PI * 2); ctx.fill()
+                if (buildVector) items.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${radius.toFixed(2)}" fill="${ch.col}" fill-opacity="0.78"/>`)
+              }
+            }
+          }
+          if (buildVector) {
+            const bgTag = params.transparentBg ? '' : `<rect width="${w}" height="${h}" fill="#f6f2e9"/>`
+            svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${bgTag}${items.join('')}</svg>`
+          }
+        } else {
+          if (!params.transparentBg) {
+            ctx.fillStyle = params.bgColor
+            ctx.fillRect(0, 0, w, h)
+          }
+          ctx.fillStyle = params.fgColor
+          const rad = (22 * Math.PI) / 180
+          const cos = Math.cos(rad), sin = Math.sin(rad)
+          const diag = Math.hypot(w, h) * 0.5 + step
+          for (let v = -diag; v <= diag; v += step) {
+            for (let u = -diag; u <= diag; u += step) {
+              const px = w * 0.5 + u * cos - v * sin
+              const py = h * 0.5 + u * sin + v * cos
+              if (px < 0 || px >= w || py < 0 || py >= h) continue
+              const pIdx = Math.floor(py) * w + Math.floor(px)
+              const lum = proc.luma[pIdx] / 255
+              const val = isLightPaper ? 1 - lum : lum
+              if (val <= 0.03) continue
+              const fillCol = params.useOriginalColors
+                ? `rgb(${proc.rgba[pIdx * 4]},${proc.rgba[pIdx * 4 + 1]},${proc.rgba[pIdx * 4 + 2]})`
+                : params.fgColor
+              ctx.fillStyle = fillCol
+              if (params.variant === 'alt2') {
+                const side = Math.sqrt(val) * step * 0.85 * gain
+                ctx.fillRect(px - side * 0.5, py - side * 0.5, side, side)
+                if (buildVector) items.push(`<rect x="${(px - side * 0.5).toFixed(1)}" y="${(py - side * 0.5).toFixed(1)}" width="${side.toFixed(1)}" height="${side.toFixed(1)}" fill="${fillCol}"/>`)
+              } else {
+                const radius = Math.sqrt(val) * step * 0.5 * gain
+                if (radius < 0.4) continue
+                ctx.beginPath(); ctx.arc(px, py, radius, 0, Math.PI * 2); ctx.fill()
+                if (buildVector) items.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${radius.toFixed(2)}" fill="${fillCol}"/>`)
+              }
+            }
+          }
+          if (buildVector) {
+            const bgTag = params.transparentBg ? '' : `<rect width="${w}" height="${h}" fill="${params.bgColor}"/>`
+            svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${bgTag}${items.join('')}</svg>`
+          }
+        }
+      } else if (params.engine === 'lumamesh') {
+        const w = srcW, h = srcH
+        const step = Math.max(buildVector ? 8 : 6, params.cellSize)
+        const cols = Math.max(12, Math.floor(w / step))
+        const rows = Math.max(12, Math.floor(h / step))
+        const proc = sampleProcessed(sourceCanvas, cols, rows, params.contrast)
+        targetCanvas.width = w; targetCanvas.height = h
+        const ctx = targetCanvas.getContext('2d')
+        ctx.clearRect(0, 0, w, h)
+        if (!params.transparentBg) { ctx.fillStyle = params.bgColor; ctx.fillRect(0, 0, w, h) }
+
+        const depth = (params.intensity / 100) * 140
+        const pitch = (36 * Math.PI) / 180
+        const yaw = ((params.variant === 'alt1' ? 22 : -18) * Math.PI) / 180
+        const cosP = Math.cos(pitch), sinP = Math.sin(pitch), cosY = Math.cos(yaw), sinY = Math.sin(yaw)
+        const fov = Math.max(w, h) * 1.15
+        const camD = Math.max(w, h) * 0.95
+        const verts = new Array(cols * rows)
+
+        for (let y = 0; y < rows; y++) {
+          const ny = y / (rows - 1) - 0.5
+          for (let x = 0; x < cols; x++) {
+            const nx = x / (cols - 1) - 0.5
+            const idx = y * cols + x
+            const lum = proc.luma[idx] / 255
+            const hv = isLightPaper ? 1 - lum : lum
+            const vx = nx * w * 0.78, vy = ny * h * 0.78, vz = -(hv - 0.3) * depth * 1.5
+            const x1 = vx * cosY - vz * sinY, z1 = vx * sinY + vz * cosY
+            const y2 = vy * cosP - z1 * sinP, z2 = vy * sinP + z1 * cosP
+            const sc = fov / Math.max(60, z2 + camD)
+            const col = params.useOriginalColors
+              ? `rgb(${proc.rgba[idx * 4]},${proc.rgba[idx * 4 + 1]},${proc.rgba[idx * 4 + 2]})`
+              : params.fgColor
+            verts[idx] = { px: w * 0.5 + x1 * sc, py: h * 0.52 + y2 * sc, hv, col }
+          }
+        }
+
+        const lines = []
+        ctx.lineWidth = 1.15
+        if (params.variant === 'alt2') {
+          for (const v of verts) {
+            if (v.hv < 0.04) continue
+            const r = 0.8 + v.hv * 2.4
+            ctx.fillStyle = v.col
+            ctx.beginPath(); ctx.arc(v.px, v.py, r, 0, Math.PI * 2); ctx.fill()
+            if (buildVector) lines.push(`<circle cx="${v.px.toFixed(1)}" cy="${v.py.toFixed(1)}" r="${r.toFixed(2)}" fill="${v.col}"/>`)
+          }
+        } else {
+          for (let y = 0; y < rows; y++) {
+            for (let x = 0; x < cols - 1; x++) {
+              const a = verts[y * cols + x], b = verts[y * cols + x + 1]
+              if (a.hv < 0.03 && b.hv < 0.03) continue
+              ctx.strokeStyle = a.col
+              ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke()
+              if (buildVector) lines.push(`<line x1="${a.px.toFixed(1)}" y1="${a.py.toFixed(1)}" x2="${b.px.toFixed(1)}" y2="${b.py.toFixed(1)}" stroke="${a.col}" stroke-width="1.15"/>`)
+            }
+          }
+          for (let x = 0; x < cols; x++) {
+            for (let y = 0; y < rows - 1; y++) {
+              const a = verts[y * cols + x], b = verts[(y + 1) * cols + x]
+              if (a.hv < 0.03 && b.hv < 0.03) continue
+              ctx.strokeStyle = a.col
+              ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke()
+              if (buildVector) lines.push(`<line x1="${a.px.toFixed(1)}" y1="${a.py.toFixed(1)}" x2="${b.px.toFixed(1)}" y2="${b.py.toFixed(1)}" stroke="${a.col}" stroke-width="1.15"/>`)
+            }
+          }
+        }
+        if (buildVector) {
+          const bgTag = params.transparentBg ? '' : `<rect width="${w}" height="${h}" fill="${params.bgColor}"/>`
+          svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${bgTag}${lines.join('')}</svg>`
+        }
+      } else if (params.engine === 'plexus') {
+        const w = srcW, h = srcH
+        const proc = sampleProcessed(sourceCanvas, w, h, params.contrast)
+        targetCanvas.width = w; targetCanvas.height = h
+        const ctx = targetCanvas.getContext('2d')
+        ctx.clearRect(0, 0, w, h)
+        if (!params.transparentBg) { ctx.fillStyle = params.bgColor; ctx.fillRect(0, 0, w, h) }
+
+        const sp = Math.max(12, params.cellSize * 2)
+        const cols = Math.max(8, Math.floor(w / sp))
+        const rows = Math.max(8, Math.floor(h / sp))
+        const cw = w / cols, ch = h / rows
+        const maxD = sp * (1.1 + (params.intensity / 100) * 1.1)
+        const nodes = []
+        for (let gy = 0; gy < rows; gy++) {
+          for (let gx = 0; gx < cols; gx++) {
+            const h1 = Math.sin(gx * 127.1 + gy * 311.7) * 43758.5453
+            const h2 = Math.sin(gx * 269.5 + gy * 183.3) * 43758.5453
+            const rx = h1 - Math.floor(h1) - 0.5
+            const ry = h2 - Math.floor(h2) - 0.5
+            const px = Math.max(0, Math.min(w - 1, (gx + 0.5 + rx * 0.7) * cw))
+            const py = Math.max(0, Math.min(h - 1, (gy + 0.5 + ry * 0.7) * ch))
+            const pIdx = Math.floor(py) * w + Math.floor(px)
+            const lum = proc.luma[pIdx] / 255
+            const dens = isLightPaper ? 1 - lum : lum
+            const col = params.useOriginalColors
+              ? `rgb(${proc.rgba[pIdx * 4]},${proc.rgba[pIdx * 4 + 1]},${proc.rgba[pIdx * 4 + 2]})`
+              : params.fgColor
+            nodes.push({ gx, gy, x: px, y: py, dens, col })
+          }
+        }
+        const els = []
+        for (let gy = 0; gy < rows; gy++) {
+          for (let gx = 0; gx < cols; gx++) {
+            const a = nodes[gy * cols + gx]
+            if (a.dens < 0.08) continue
+            for (let dy = 0; dy <= 1; dy++) {
+              for (let dx = -1; dx <= 1; dx++) {
+                if (dy === 0 && dx <= 0) continue
+                const nx = gx + dx, ny = gy + dy
+                if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue
+                const b = nodes[ny * cols + nx]
+                if (b.dens < 0.08) continue
+                const d = Math.hypot(a.x - b.x, a.y - b.y)
+                if (d <= maxD) {
+                  const alpha = Math.min(1, (1 - d / maxD) * (a.dens + b.dens))
+                  if (alpha < 0.1) continue
+                  ctx.strokeStyle = a.col; ctx.globalAlpha = alpha; ctx.lineWidth = 1.1
+                  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke()
+                  if (buildVector) els.push(`<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="${a.col}" stroke-width="1.1" stroke-opacity="${alpha.toFixed(2)}"/>`)
+                }
+              }
+            }
+          }
+        }
+        ctx.globalAlpha = 1
+        for (const n of nodes) {
+          if (n.dens < 0.1) continue
+          const r = 0.8 + n.dens * 2.2
+          ctx.fillStyle = n.col
+          ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill()
+          if (buildVector) els.push(`<circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${r.toFixed(2)}" fill="${n.col}"/>`)
+        }
+        if (buildVector) {
+          const bgTag = params.transparentBg ? '' : `<rect width="${w}" height="${h}" fill="${params.bgColor}"/>`
+          svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${bgTag}${els.join('')}</svg>`
+        }
+      } else if (params.engine === 'waves') {
+        const w = srcW, h = srcH
+        const proc = sampleProcessed(sourceCanvas, w, h, params.contrast)
+        targetCanvas.width = w; targetCanvas.height = h
+        const ctx = targetCanvas.getContext('2d')
+        ctx.clearRect(0, 0, w, h)
+        if (!params.transparentBg) { ctx.fillStyle = params.bgColor; ctx.fillRect(0, 0, w, h) }
+
+        const sp = Math.max(5, params.cellSize)
+        const amp = (params.intensity / 100) * 38
+        const rows = Math.floor(h / sp)
+        const paths = []
+        ctx.lineWidth = 1.5
+        for (let r = 0; r < rows; r++) {
+          const baseY = r * sp + sp * 0.5
+          const iy = Math.min(h - 1, Math.floor(baseY))
+          ctx.beginPath()
+          let dStr = ''
+          for (let x = 0; x < w; x += 3) {
+            const lum = proc.luma[iy * w + x] / 255
+            const dens = isLightPaper ? 1 - lum : lum
+            const dy = params.variant === 'alt2'
+              ? Math.sin(x * 0.32 + r * 0.4) * dens * amp
+              : -dens * amp * 1.2
+            const py = baseY + dy
+            if (x === 0) { ctx.moveTo(x, py); dStr += `M ${x} ${py.toFixed(1)}` }
+            else { ctx.lineTo(x, py); dStr += ` L ${x} ${py.toFixed(1)}` }
+          }
+          const midIdx = (iy * w + Math.floor(w * 0.5)) * 4
+          const col = params.useOriginalColors
+            ? `rgb(${proc.rgba[midIdx]},${proc.rgba[midIdx + 1]},${proc.rgba[midIdx + 2]})`
+            : params.fgColor
+          ctx.strokeStyle = col
+          ctx.stroke()
+          if (buildVector) paths.push(`<path d="${dStr}" stroke="${col}" fill="none" stroke-width="1.5"/>`)
+        }
+        if (buildVector) {
+          const bgTag = params.transparentBg ? '' : `<rect width="${w}" height="${h}" fill="${params.bgColor}"/>`
+          svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${bgTag}${paths.join('')}</svg>`
+        }
+      } else if (params.engine === 'decimate') {
+        const w = srcW, h = srcH
+        const proc = sampleProcessed(sourceCanvas, w, h, params.contrast)
+        targetCanvas.width = w; targetCanvas.height = h
+        const ctx = targetCanvas.getContext('2d')
+        ctx.clearRect(0, 0, w, h)
+        if (!params.transparentBg) { ctx.fillStyle = params.bgColor; ctx.fillRect(0, 0, w, h) }
+
+        const minC = Math.max(6, params.cellSize)
+        const thresh = Math.max(6, 56 - params.intensity * 0.48)
+        const cells = []
+        function sub(x, y, bw, bh, depth) {
+          if (bw <= minC || bh <= minC || depth >= 5) { cells.push({ x, y, bw, bh, depth }); return }
+          let sum = 0, sq = 0, cnt = 0
+          const sx = Math.max(1, Math.floor(bw / 4)), sy = Math.max(1, Math.floor(bh / 4))
+          for (let py = Math.floor(y); py < Math.min(h, y + bh); py += sy) {
+            for (let px = Math.floor(x); px < Math.min(w, x + bw); px += sx) {
+              const v = proc.luma[py * w + px]; sum += v; sq += v * v; cnt++
+            }
+          }
+          const mean = cnt ? sum / cnt : 0
+          const sd = Math.sqrt(Math.max(0, (cnt ? sq / cnt : 0) - mean * mean))
+          if (sd > thresh || depth < 2) {
+            const hw = bw * 0.5, hh = bh * 0.5
+            sub(x, y, hw, hh, depth + 1); sub(x + hw, y, hw, hh, depth + 1)
+            sub(x, y + hh, hw, hh, depth + 1); sub(x + hw, y + hh, hw, hh, depth + 1)
+          } else cells.push({ x, y, bw, bh, depth })
+        }
+        sub(0, 0, w * 0.5, h * 0.5, 0); sub(w * 0.5, 0, w * 0.5, h * 0.5, 0)
+        sub(0, h * 0.5, w * 0.5, h * 0.5, 0); sub(w * 0.5, h * 0.5, w * 0.5, h * 0.5, 0)
+
+        const els = []
+        for (const c of cells) {
+          const cx = Math.min(w - 1, Math.floor(c.x + c.bw * 0.5))
+          const cy = Math.min(h - 1, Math.floor(c.y + c.bh * 0.5))
+          const pIdx = cy * w + cx
+          const dens = isLightPaper ? 1 - proc.luma[pIdx] / 255 : proc.luma[pIdx] / 255
+          if (dens < 0.06) continue
+          const col = params.useOriginalColors
+            ? `rgb(${proc.rgba[pIdx * 4] & 0xe0},${proc.rgba[pIdx * 4 + 1] & 0xe0},${proc.rgba[pIdx * 4 + 2] & 0xe0})`
+            : params.fgColor
+          ctx.fillStyle = col
+          const kind = (c.depth + Math.floor(c.x * 0.1)) % 3
+          if (params.variant === 'alt1' || kind === 0 || c.bw < 9) {
+            ctx.fillRect(c.x + 0.6, c.y + 0.6, c.bw - 1.2, c.bh - 1.2)
+            if (buildVector) els.push(`<rect x="${(c.x + 0.6).toFixed(1)}" y="${(c.y + 0.6).toFixed(1)}" width="${(c.bw - 1.2).toFixed(1)}" height="${(c.bh - 1.2).toFixed(1)}" fill="${col}"/>`)
+          } else if (kind === 1) {
+            ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(c.x + c.bw, c.y); ctx.lineTo(c.x, c.y + c.bh); ctx.closePath(); ctx.fill()
+            if (buildVector) els.push(`<polygon points="${c.x.toFixed(1)},${c.y.toFixed(1)} ${(c.x + c.bw).toFixed(1)},${c.y.toFixed(1)} ${c.x.toFixed(1)},${(c.y + c.bh).toFixed(1)}" fill="${col}"/>`)
+          } else {
+            const rad = Math.min(c.bw, c.bh) * 0.4 * dens
+            ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill()
+            if (buildVector) els.push(`<circle cx="${cx}" cy="${cy}" r="${rad.toFixed(1)}" fill="${col}"/>`)
+          }
+        }
+        if (buildVector) {
+          const bgTag = params.transparentBg ? '' : `<rect width="${w}" height="${h}" fill="${params.bgColor}"/>`
+          svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${bgTag}${els.join('')}</svg>`
+        }
+      } else if (params.engine === 'vhs') {
+        const w = srcW, h = srcH
+        const proc = sampleProcessed(sourceCanvas, w, h, params.contrast)
+        const src = proc.rgba
+        const dst = new Uint8ClampedArray(src.length)
+        const bleed = params.intensity / 100
+        const lag = Math.round(bleed * 11)
+        const alpha = Math.max(0.08, 1 - bleed * 0.85)
+        const wrinkleY = Math.floor(h * 0.76)
+        const wrinkleH = Math.max(6, Math.floor(h * 0.08))
+
+        for (let y = 0; y < h; y++) {
+          let shift = Math.round(Math.sin(y * 0.12) * bleed * 4)
+          const dw = Math.abs(y - wrinkleY)
+          if (dw < wrinkleH) shift += Math.round((1 - dw / wrinkleH) * w * 0.06 * bleed)
+          let cr = 0, cb = 0
+          for (let x = 0; x < w; x++) {
+            const sx = (x + shift + w) % w
+            const cx = (sx - lag + w) % w
+            const si = (y * w + sx) * 4, ci = (y * w + cx) * 4
+            let Y = 16 + (0.299 * src[si] + 0.587 * src[si + 1] + 0.114 * src[si + 2]) * 0.88
+            const Yc = 0.299 * src[ci] + 0.587 * src[ci + 1] + 0.114 * src[ci + 2]
+            cr = cr * (1 - alpha) + (src[ci] - Yc) * alpha
+            cb = cb * (1 - alpha) + (src[ci + 2] - Yc) * alpha
+            if (y % 2 === 1) Y *= 0.9
+            const r = Math.max(0, Math.min(255, Y + cr))
+            const b = Math.max(0, Math.min(255, Y + cb))
+            const g = Math.max(0, Math.min(255, (Y - 0.299 * r - 0.114 * b) / 0.587))
+            const di = (y * w + x) * 4
+            dst[di] = r; dst[di + 1] = g; dst[di + 2] = b; dst[di + 3] = 255
+          }
+        }
+        targetCanvas.width = w; targetCanvas.height = h
+        targetCanvas.getContext('2d').putImageData(new ImageData(dst, w, h), 0, 0)
+      } else if (params.engine === 'glitch') {
+        const w = srcW, h = srcH
+        const proc = sampleProcessed(sourceCanvas, w, h, params.contrast)
+        const src = proc.rgba
+        const dst = new Uint8ClampedArray(src.length)
+        const amt = params.intensity / 100
+        let seed = 1337 + Math.round(params.cellSize * 91)
+        const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646 }
+        const offsets = new Int32Array(h)
+        const slices = Math.floor(amt * 24)
+        for (let s = 0; s < slices; s++) {
+          const sy = Math.floor(rand() * h), sh = Math.max(2, Math.floor(rand() * h * 0.1))
+          const dx = Math.floor((rand() * 2 - 1) * w * 0.22 * amt)
+          for (let y = sy; y < Math.min(h, sy + sh); y++) offsets[y] += dx
+        }
+        const rgbSplit = Math.round(amt * 22)
+        for (let y = 0; y < h; y++) {
+          const sh = offsets[y]
+          const sc = y % 2 === 0 ? 0.86 : 1
+          for (let x = 0; x < w; x++) {
+            const xr = (x + sh + rgbSplit + w * 2) % w
+            const xg = (x + sh + w * 2) % w
+            const xb = (x + sh - rgbSplit + w * 2) % w
+            const di = (y * w + x) * 4
+            dst[di] = src[(y * w + xr) * 4] * sc
+            dst[di + 1] = src[(y * w + xg) * 4 + 1] * sc
+            dst[di + 2] = src[(y * w + xb) * 4 + 2] * sc
+            dst[di + 3] = 255
+          }
+        }
+        targetCanvas.width = w; targetCanvas.height = h
+        targetCanvas.getContext('2d').putImageData(new ImageData(dst, w, h), 0, 0)
+      } else if (params.engine === 'pixelsort') {
+        const w = srcW, h = srcH
+        const proc = sampleProcessed(sourceCanvas, w, h, params.contrast)
+        const rgba = new Uint8ClampedArray(proc.rgba)
+        const luma = proc.luma
+        const maxSpan = Math.max(4, Math.floor(h * (params.intensity / 100)))
+        const horiz = params.variant === 'alt1'
+
+        if (!horiz) {
+          for (let x = 0; x < w; x++) {
+            let y = 0
+            while (y < h) {
+              while (y < h && (luma[y * w + x] < 42 || luma[y * w + x] > 220)) y++
+              const start = y
+              while (y < h && y - start < maxSpan && luma[y * w + x] >= 42 && luma[y * w + x] <= 220) y++
+              const len = y - start
+              if (len > 1) {
+                const span = new Array(len)
+                for (let k = 0; k < len; k++) {
+                  const idx = (start + k) * w + x
+                  span[k] = { l: luma[idx], r: rgba[idx * 4], g: rgba[idx * 4 + 1], b: rgba[idx * 4 + 2] }
+                }
+                span.sort((a, b) => a.l - b.l)
+                for (let k = 0; k < len; k++) {
+                  const idx = ((start + k) * w + x) * 4
+                  rgba[idx] = span[k].r; rgba[idx + 1] = span[k].g; rgba[idx + 2] = span[k].b
+                }
+              }
+            }
+          }
+        } else {
+          for (let y = 0; y < h; y++) {
+            let x = 0
+            while (x < w) {
+              while (x < w && (luma[y * w + x] < 42 || luma[y * w + x] > 220)) x++
+              const start = x
+              while (x < w && x - start < maxSpan && luma[y * w + x] >= 42 && luma[y * w + x] <= 220) x++
+              const len = x - start
+              if (len > 1) {
+                const span = new Array(len)
+                for (let k = 0; k < len; k++) {
+                  const idx = y * w + (start + k)
+                  span[k] = { l: luma[idx], r: rgba[idx * 4], g: rgba[idx * 4 + 1], b: rgba[idx * 4 + 2] }
+                }
+                span.sort((a, b) => a.l - b.l)
+                for (let k = 0; k < len; k++) {
+                  const idx = (y * w + (start + k)) * 4
+                  rgba[idx] = span[k].r; rgba[idx + 1] = span[k].g; rgba[idx + 2] = span[k].b
+                }
+              }
+            }
+          }
+        }
+        targetCanvas.width = w; targetCanvas.height = h
+        targetCanvas.getContext('2d').putImageData(new ImageData(rgba, w, h), 0, 0)
+      }
+
+      const isRasterEngine = params.engine === 'vhs' || params.engine === 'glitch' || params.engine === 'pixelsort'
+      if (isRasterEngine && !params.useOriginalColors) {
+        const ctx = targetCanvas.getContext('2d')
+        const tw = targetCanvas.width, th = targetCanvas.height
+        const img = ctx.getImageData(0, 0, tw, th)
+        const d = img.data
+        const dark = bgLum <= fgLum ? bg : fg
+        const light = bgLum <= fgLum ? fg : bg
+        for (let i = 0; i < d.length; i += 4) {
+          const t = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255
+          d[i] = Math.round(dark.r + (light.r - dark.r) * t)
+          d[i + 1] = Math.round(dark.g + (light.g - dark.g) * t)
+          d[i + 2] = Math.round(dark.b + (light.b - dark.b) * t)
+          if (params.transparentBg && t < 0.08) d[i + 3] = 0
+        }
+        ctx.putImageData(img, 0, 0)
+      }
+
+      if (params.focusMask !== 'none') {
+        const tw = targetCanvas.width, th = targetCanvas.height
+        const mCanvas = document.createElement('canvas')
+        mCanvas.width = tw; mCanvas.height = th
+        const mCtx = mCanvas.getContext('2d')
+        mCtx.drawImage(sourceCanvas, 0, 0, tw, th)
+        mCtx.globalCompositeOperation = 'destination-in'
+        const maxR = Math.hypot(tw * 0.5, th * 0.5)
+        if (params.focusMask === 'center-clean') {
+          const g = mCtx.createRadialGradient(tw * 0.5, th * 0.5, maxR * 0.22, tw * 0.5, th * 0.5, maxR * 0.62)
+          g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)')
+          mCtx.fillStyle = g; mCtx.fillRect(0, 0, tw, th)
+        } else if (params.focusMask === 'edges-clean') {
+          const g = mCtx.createRadialGradient(tw * 0.5, th * 0.5, maxR * 0.22, tw * 0.5, th * 0.5, maxR * 0.62)
+          g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)')
+          mCtx.fillStyle = g; mCtx.fillRect(0, 0, tw, th)
+        } else if (params.focusMask === 'vertical-fade') {
+          const g = mCtx.createLinearGradient(0, th * 0.25, 0, th * 0.72)
+          g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)')
+          mCtx.fillStyle = g; mCtx.fillRect(0, 0, tw, th)
+        }
+        targetCanvas.getContext('2d').drawImage(mCanvas, 0, 0)
+      }
+
+      return { svg, asciiPayload }
+    }
+
+    function updatePreview() {
+      const params = getParams()
+      lastRenderArtifact = renderEngine(previewCanvas, params, false)
+    }
+
+    document.getElementById('palette').addEventListener('change', (e) => {
+      const key = e.target.value
+      if (PALETTES[key]) {
+        document.getElementById('fgColor').value = PALETTES[key].fg.toUpperCase() + 'FF'
+        document.getElementById('bgColor').value = PALETTES[key].bg.toUpperCase() + 'FF'
+      }
+      updatePreview()
+    })
+
+    ;['engine', 'variant', 'cellSize', 'intensity', 'contrast', 'fgColor', 'bgColor', 'transparentBg', 'focusMask', 'outputMode', 'placement'].forEach((id) => {
+      const el = document.getElementById(id)
+      if (!el) return
+      el.addEventListener('change', updatePreview)
+      el.addEventListener('input', updatePreview)
+    })
+
+    document.getElementById('refreshBtn').addEventListener('click', () => {
+      statusEl.textContent = 'Syncing selection...'
+      post({ type: 'request-selection' })
+    })
+
+    document.getElementById('randomBtn').addEventListener('click', () => {
+      const variants = ['standard', 'alt1', 'alt2']
+      const palettes = ['terminal', 'matrix', 'paper', 'amber', 'risograph', 'gameboy', 'blueprint', 'original']
+      document.getElementById('variant').value = variants[Math.floor(Math.random() * variants.length)]
+      const pKey = palettes[Math.floor(Math.random() * palettes.length)]
+      document.getElementById('palette').value = pKey
+      if (PALETTES[pKey]) {
+        document.getElementById('fgColor').value = PALETTES[pKey].fg.toUpperCase() + 'FF'
+        document.getElementById('bgColor').value = PALETTES[pKey].bg.toUpperCase() + 'FF'
+      }
+      document.getElementById('cellSize').value = String(5 + Math.floor(Math.random() * 12))
+      document.getElementById('intensity').value = String(35 + Math.floor(Math.random() * 12) * 5)
+      updatePreview()
+      statusEl.textContent = 'Randomized studio parameters'
+    })
+
+    document.getElementById('applyBtn').addEventListener('click', async () => {
+      const params = getParams()
+      const labelMap = {
+        ascii: 'ASCII',
+        bitmap: 'Bitmap',
+        halftone: 'Halftone',
+        lumamesh: 'Luma Mesh 3D',
+        plexus: 'Plexus',
+        waves: 'Waves',
+        decimate: 'Decimate',
+        vhs: 'VHS Tape',
+        glitch: 'Glitch CRT',
+        pixelsort: 'Pixel Sort',
+      }
+      const engineLabel = labelMap[params.engine] || params.engine
+
+      statusEl.textContent = `Rendering ${engineLabel}...`
+
+      if (params.outputMode === 'Vector' && params.focusMask === 'none') {
+        if (params.engine === 'ascii') {
+          const res = renderEngine(previewCanvas, params, false)
+          if (res.asciiPayload) {
+            post({
+              type: 'apply-ascii-text',
+              ascii: res.asciiPayload,
+              width: currentSourceW,
+              height: currentSourceH,
+              engineLabel,
+              placement: params.placement,
+              sourceId: currentSourceId,
+            })
+            return
+          }
+        }
+        const vectorEngines = ['bitmap', 'halftone', 'lumamesh', 'plexus', 'waves', 'decimate']
+        if (vectorEngines.includes(params.engine)) {
+          const res = renderEngine(previewCanvas, params, true)
+          if (res.svg) {
+            post({
+              type: 'apply-svg',
+              svg: res.svg,
+              width: currentSourceW,
+              height: currentSourceH,
+              engineLabel,
+              placement: params.placement,
+              sourceId: currentSourceId,
+            })
+            return
+          }
+        }
+      }
+
+      const exportCanvas = document.createElement('canvas')
+      renderEngine(exportCanvas, params, false)
+      const hdCanvas = document.createElement('canvas')
+      hdCanvas.width = exportCanvas.width * 2
+      hdCanvas.height = exportCanvas.height * 2
+      const hdCtx = hdCanvas.getContext('2d')
+      hdCtx.imageSmoothingEnabled = false
+      hdCtx.drawImage(exportCanvas, 0, 0, hdCanvas.width, hdCanvas.height)
+
+      const blob = await new Promise((resolve) => hdCanvas.toBlob(resolve, 'image/png'))
+      if (!blob) {
+        statusEl.textContent = 'Failed to encode PNG'
+        return
+      }
+      const buf = await blob.arrayBuffer()
+      post({
+        type: 'apply-png',
+        bytes: new Uint8Array(buf),
+        width: currentSourceW,
+        height: currentSourceH,
+        engineLabel,
+        placement: params.placement,
+        sourceId: currentSourceId,
+      })
+    })
+
+    window.onmessage = (event) => {
+      const msg = event.data?.pluginMessage
+      if (!msg) return
+      if (msg.type === 'selection-image') {
+        const blob = new Blob([msg.bytes], { type: 'image/png' })
+        const url = URL.createObjectURL(blob)
+        const img = new Image()
+        img.onload = () => {
+          const c = document.createElement('canvas')
+          c.width = img.width
+          c.height = img.height
+          c.getContext('2d').drawImage(img, 0, 0)
+          sourceCanvas = c
+          currentSourceId = msg.id
+          currentSourceW = msg.width
+          currentSourceH = msg.height
+          sourceLabelEl.textContent = `Layer: ${msg.name}`
+          statusEl.textContent = `${msg.width}×${msg.height} layer synced`
+          URL.revokeObjectURL(url)
+          updatePreview()
+        }
+        img.src = url
+      } else if (msg.type === 'selection-empty' || msg.type === 'selection-invalid') {
+        currentSourceId = null
+        currentSourceW = 480
+        currentSourceH = 360
+        sourceCanvas = createSampleCanvas(480, 360)
+        sourceLabelEl.textContent = 'Sample: Classical statue'
+        statusEl.textContent = msg.message || 'Ready'
+        updatePreview()
+      } else if (msg.type === 'apply-done') {
+        statusEl.textContent = msg.message
+      } else if (msg.type === 'apply-error') {
+        statusEl.textContent = `Error: ${msg.message}`
+      }
+    }
+
+    updatePreview()
+    reportHeight()
+  </script>
+</body>
+</html>

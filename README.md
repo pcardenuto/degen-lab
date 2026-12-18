@@ -7,6 +7,14 @@
 
 ---
 
+## Ecossistema Figma (Plugin + Shader GPU + AI Skill)
+
+- **Plugin `DEGEN // LAB Studio`** (`26e4b9c8-84aa-4e6c-8bd0-151e77c19ceb`): Transforma camadas selecionadas em Vetor/Tipografia editável ou PNG 2× HD com suporte a fundo transparente e máscara de foco.
+- **Shader WebGPU `DEGEN // LAB FX`** (`1638ad42-c7fb-40d1-ab30-95285122ae00`): Efeito não-destrutivo em tempo real na aba *Effects* do Figma (Bayer Dither, Halftone, VHS Chroma, RGB Glitch e Oscilloscope Lines).
+- **AI Skill `degen-lab`** (`figma/skill/SKILL.md`): Guia de automação via Figma MCP (`use_figma`) para agentes como **Antigravity** e **Claude**.
+
+---
+
 ## Estrutura de Arquivos do Projeto
 
 ```text
@@ -18,12 +26,16 @@ DEGEN-LAB/
 ├── .gitignore                  # Regras de exclusão Git (macOS / Windows)
 ├── .nojekyll                   # Otimização para publicação estática no GitHub Pages
 ├── .github/workflows/pages.yml # Workflow de deploy automático para GitHub Pages
+├── figma/                      # Integração nativa com Figma & Agentes de IA
+│   ├── plugin/                 # Plugin DEGEN // LAB Studio (code.ts + ui.html)
+│   ├── shader/                 # Shader WebGPU DEGEN // LAB FX (main.ts)
+│   └── skill/SKILL.md          # Skill Figma MCP para Antigravity & Claude
 └── js/
     ├── app.js                  # Controlador principal, presets, undo, zoom/pan e atalhos
     ├── preprocess.js           # LUT de brilho/contraste/gamma, sharpen 3x3 e amostras
-    ├── postfx.js               # Histograma ao vivo, Duotone Universal, Bloom e Lente CRT
+    ├── postfx.js               # Histograma ao vivo, Duotone, Máscara de Foco e Alpha Cutout
     ├── audio.js                # Sintetizador reativo a áudio (Synth Beat 122 BPM, Mic e MP3)
-    ├── exporters.js            # Exportação PNG, SVG, TXT, HTML, Sprite 6x e Vídeo WebM
+    ├── exporters.js            # Exportação PNG 2x, Clipboard PNG, SVG, TXT, HTML e Vídeo MP4/WebM
     └── engines/                # Os 12 Motores Generativos
         ├── ascii.js            # 01. ASCII Art
         ├── bitmap.js           # 02. Bitmap 1-Bit & Multi-Paleta (GameBoy, CGA, PICO-8, C64)
